@@ -75,6 +75,19 @@ class ScanRecorder:
             self._jsonl_file.close()
             self._jsonl_file = None
 
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
     def __len__(self) -> int:
         return len(self.scans)
 

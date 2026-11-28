@@ -3,80 +3,268 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Persistent 2D Lidar SLAM - YDLIDAR TG50</title>
+  <title>Persistent 2D LiDAR SLAM — Studio Console</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
-<body>
-  <div class="app-container">
+<body class="light-theme">
+  <div class="app-layout">
+    <!-- Top Modern Navigation Header -->
     <header class="app-header">
-      <div class="header-left">
-        <div class="logo-badge">TG50</div>
-        <h1>Persistent 2D Lidar SLAM</h1>
-        <span id="status-badge" class="status-badge tracking">TRACKING</span>
+      <div class="header-brand">
+        <div class="brand-badge">
+          <div class="radar-ping"></div>
+          <span class="badge-text">TG50</span>
+        </div>
+        <div class="brand-title-wrap">
+          <h1 class="brand-title">LiDAR 2D SLAM</h1>
+          <span class="brand-subtitle">Persistent Multi-Room Mapper</span>
+        </div>
+        <div id="status-badge" class="status-pill status-tracking">
+          <span class="status-dot"></span>
+          <span id="status-text" class="status-label">TRACKING</span>
+        </div>
       </div>
-      <div class="header-right">
-        <div class="telemetry-item">
-          <span class="label">Confidence:</span>
-          <div class="meter-bar"><div id="confidence-bar" class="meter-fill" style="width: 90%;"></div></div>
-          <span id="confidence-val" class="val">90%</span>
+
+      <div class="header-hud">
+        <!-- Pose Metric Card -->
+        <div class="hud-card">
+          <div class="hud-label">ROBOT POSE</div>
+          <div class="hud-value-row">
+            <span class="mono-coord" id="pose-x">X: 0.00m</span>
+            <span class="mono-coord" id="pose-y">Y: 0.00m</span>
+            <span class="mono-coord highlight" id="pose-yaw">θ: 0.0°</span>
+          </div>
         </div>
-        <div class="telemetry-item">
-          <span class="label">Pose:</span>
-          <span id="pose-val" class="val">X: 0.00m | Y: 0.00m | 0.0°</span>
+
+        <!-- Confidence Metric Card -->
+        <div class="hud-card confidence-card">
+          <div class="hud-label-row">
+            <span class="hud-label">CONFIDENCE</span>
+            <span id="confidence-val" class="hud-val-pill">100%</span>
+          </div>
+          <div class="meter-track">
+            <div id="confidence-bar" class="meter-bar" style="width: 100%;"></div>
+          </div>
         </div>
-        <div class="telemetry-item">
-          <span class="label">Submaps:</span>
-          <span id="submaps-val" class="val">1</span>
-        </div>
-        <div class="telemetry-item">
-          <span class="label">Keyframes:</span>
-          <span id="keyframes-val" class="val">0</span>
+
+        <!-- Telemetry Stats Group -->
+        <div class="hud-stats">
+          <div class="stat-cell" title="Total explored area in square meters">
+            <span class="stat-num" id="area-val">0.0 m²</span>
+            <span class="stat-tag">Area</span>
+          </div>
+          <div class="stat-cell" title="Total submaps generated">
+            <span class="stat-num" id="submaps-val">1</span>
+            <span class="stat-tag">Submaps</span>
+          </div>
+          <div class="stat-cell" title="Total keyframes recorded">
+            <span class="stat-num" id="keyframes-val">0</span>
+            <span class="stat-tag">Keyframes</span>
+          </div>
+          <div class="stat-cell" title="Total robot travel distance">
+            <span class="stat-num" id="distance-val">0.00m</span>
+            <span class="stat-tag">Travel</span>
+          </div>
+          <div class="stat-cell" title="Live stream frame rate">
+            <span class="stat-num" id="fps-val">--</span>
+            <span class="stat-tag">FPS</span>
+          </div>
         </div>
       </div>
     </header>
 
-    <div class="main-content">
-      <div class="canvas-container" id="canvas-container">
+    <!-- Main Workspace -->
+    <div class="main-body">
+      <!-- Interactive SLAM Canvas Viewport -->
+      <main class="canvas-viewport" id="canvas-container">
         <canvas id="slam-canvas"></canvas>
-        <div class="legend">
-          <div class="legend-item"><span class="swatch room-a"></span> Saved Map (Room A)</div>
-          <div class="legend-item"><span class="swatch room-active"></span> Active Submap</div>
-          <div class="legend-item"><span class="swatch room-unlinked"></span> New Room (Unlinked)</div>
-          <div class="legend-item"><span class="swatch lidar-pts"></span> Live Beams</div>
-        </div>
-      </div>
 
-      <aside class="sidebar">
-        <h3>Map & Session Management</h3>
-        <div class="control-group">
-          <label for="map-name-input">Map Name:</label>
-          <input type="text" id="map-name-input" value="session_room_a" placeholder="Enter map name">
-        </div>
-        
-        <div class="button-grid">
-          <button id="btn-save" class="btn btn-primary">Save Session</button>
-          <button id="btn-load" class="btn btn-secondary">Load Session</button>
-          <button id="btn-export" class="btn btn-success">Export ROS (PNG+YAML)</button>
-          <button id="btn-reset-view" class="btn btn-outline">Reset Pan / Zoom</button>
+        <!-- Floating Viewport Action Toolbar -->
+        <div class="viewport-toolbar">
+          <button id="btn-follow" class="tool-btn active" title="Follow Robot (Auto-Center View) [F]">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>
+            <span>Follow</span>
+          </button>
+          <button id="btn-fit-map" class="tool-btn" title="Fit Entire Map to View [C]">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            <span>Fit Map</span>
+          </button>
+          <div class="tool-sep"></div>
+          <button id="btn-zoom-in" class="tool-btn icon-only" title="Zoom In [+]">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button id="btn-zoom-out" class="tool-btn icon-only" title="Zoom Out [-]">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button id="btn-reset-view" class="tool-btn icon-only" title="Reset View to Origin [R]">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
+          <div class="tool-sep"></div>
+          <!-- Layer Toggles -->
+          <button id="btn-toggle-grid" class="tool-btn active" title="Toggle Coordinate Grid [G]">Grid</button>
+          <button id="btn-toggle-rings" class="tool-btn active" title="Toggle Distance Range Rings">Rings</button>
+          <button id="btn-toggle-fan" class="tool-btn active" title="Toggle Translucent Laser Fan">Laser Fan</button>
+          <button id="btn-toggle-pts" class="tool-btn active" title="Toggle Scan Hit Points">Points</button>
+          <button id="btn-toggle-trail" class="tool-btn active" title="Toggle Trajectory Trail">Trail</button>
+          <button id="btn-toggle-floor" class="tool-btn active" title="Toggle Explored Floor Shading">Floor</button>
         </div>
 
-        <hr>
-
-        <h3>Diagnostics</h3>
-        <div class="diag-card">
-          <div class="diag-row"><span>Residual Error:</span><span id="diag-residual">0.02 m</span></div>
-          <div class="diag-row"><span>Degeneracy Check:</span><span id="diag-degen" class="diag-ok">OK (Constrained)</span></div>
-          <div class="diag-row"><span>Connection:</span><span id="diag-conn" class="diag-ok">Live WebSocket</span></div>
+        <!-- Compass HUD Widget (Light Theme) -->
+        <div class="compass-hud" id="compass-hud" title="Robot Heading Direction">
+          <div class="compass-dial" id="compass-dial">
+            <div class="compass-label north">N</div>
+            <div class="compass-label east">E</div>
+            <div class="compass-label south">S</div>
+            <div class="compass-label west">W</div>
+            <div class="compass-needle" id="compass-needle"></div>
+          </div>
+          <div class="compass-deg" id="compass-deg">0.0°</div>
         </div>
 
-        <div class="instructions-card">
-          <p><strong>Navigation:</strong> Drag with mouse to pan. Use scroll wheel to zoom.</p>
+        <!-- Real-World Dynamic Scale Ruler -->
+        <div class="scale-ruler-hud" id="scale-ruler-hud">
+          <div class="scale-ruler-bar" id="scale-ruler-bar"></div>
+          <div class="scale-ruler-label" id="scale-ruler-label">1.0 m</div>
+        </div>
+
+        <!-- Mouse Coordinate Badge -->
+        <div class="cursor-coord" id="cursor-coord">X: +0.00m | Y: +0.00m</div>
+
+        <!-- Map Layer Legend -->
+        <div class="canvas-legend">
+          <div class="legend-chip"><span class="chip-box box-floor"></span> Explored Floor</div>
+          <div class="legend-chip"><span class="chip-box box-wall"></span> Wall Obstacle</div>
+          <div class="legend-chip"><span class="chip-dot dot-active"></span> Active Submap</div>
+          <div class="legend-chip"><span class="chip-dot dot-room-b"></span> Unlinked Room B</div>
+          <div class="legend-chip"><span class="chip-dot dot-scan"></span> Live Scan</div>
+        </div>
+      </main>
+
+      <!-- Control & Configuration Sidebar -->
+      <aside class="app-sidebar">
+        <!-- Sensor Calibration Card -->
+        <div class="sidebar-section highlight-box">
+          <div class="section-header">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <h2>Sensor Orientation & Direction</h2>
+          </div>
+          
+          <div class="control-row">
+            <span class="control-label" title="YDLIDAR TG50 rotates clockwise. Enable CCW Invert to match ROS REP-103 standards.">Rotation Direction:</span>
+            <div class="toggle-group" id="dir-toggle-group">
+              <button id="btn-dir-ccw" class="toggle-choice active" title="Standard REP-103 CCW (Hardware CW Inverted)">CCW (Inverted)</button>
+              <button id="btn-dir-cw" class="toggle-choice" title="Raw Sensor Stream (CW)">CW (Direct)</button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <span class="control-label" title="Zero angle offset to align sensor front index with robot heading.">Angle Offset:</span>
+            <div class="offset-buttons">
+              <button class="btn-offset active" data-offset="0">0°</button>
+              <button class="btn-offset" data-offset="90">90°</button>
+              <button class="btn-offset" data-offset="180">180°</button>
+              <button class="btn-offset" data-offset="270">270°</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Session & Map Management -->
+        <div class="sidebar-section">
+          <div class="section-header">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            <h2>Session & Storage</h2>
+          </div>
+
+          <div class="input-field-group">
+            <label for="map-name-input">Active Session Name</label>
+            <div class="input-action-row">
+              <input type="text" id="map-name-input" value="session_01" placeholder="Enter session name">
+            </div>
+          </div>
+
+          <div class="action-btn-grid">
+            <button id="btn-save" class="btn btn-save" title="Save session checkpoint (.npz + state)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              <span>Save Map</span>
+            </button>
+            <button id="btn-export" class="btn btn-export" title="Export ROS map_server format (map.png + map.yaml)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Export ROS</span>
+            </button>
+            <button id="btn-load" class="btn btn-load" title="Load map session and initiate relocalization">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Load Session</span>
+            </button>
+            <button id="btn-clear-map" class="btn btn-danger" title="Clear current session and start a new map">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              <span>New Map</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Real-Time Diagnostics -->
+        <div class="sidebar-section">
+          <div class="section-header">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <h2>SLAM Health & Diagnostics</h2>
+          </div>
+
+          <div class="diag-matrix">
+            <div class="diag-item">
+              <span class="diag-k">Connection</span>
+              <span id="diag-conn" class="diag-pill ok">Connecting...</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-k">Scan Point Count</span>
+              <span id="diag-pts-count" class="diag-v">0 pts</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-k">Residual Error</span>
+              <span id="diag-residual" class="diag-v">0.02 m</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-k">Corridor Check</span>
+              <span id="diag-degen" class="diag-pill ok">Constrained (OK)</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-k">Current Submap</span>
+              <span id="diag-active-submap" class="diag-v">Submap 0</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-k">Distance Traveled</span>
+              <span id="diag-travel" class="diag-v">0.00 m</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-k">Explored Area</span>
+              <span id="diag-area" class="diag-v">0.0 m²</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Shortcuts Reference Card -->
+        <div class="sidebar-section shortcuts-box">
+          <div class="section-header small">
+            <span>KEYBOARD CONTROLS</span>
+          </div>
+          <div class="shortcuts-list">
+            <div class="sc-item"><kbd>F</kbd> Follow / Auto-Center</div>
+            <div class="sc-item"><kbd>C</kbd> Fit Map Bounds</div>
+            <div class="sc-item"><kbd>R</kbd> Reset View to Origin</div>
+            <div class="sc-item"><kbd>G</kbd> Toggle 1m Grid</div>
+            <div class="sc-item"><kbd>Scroll</kbd> Smooth Zoom In/Out</div>
+            <div class="sc-item"><kbd>Drag</kbd> Pan Across Map</div>
+          </div>
         </div>
       </aside>
     </div>
   </div>
 
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="toast-shelf"></div>
+
   <script src="/static/app.js"></script>
 </body>
 </html>
-

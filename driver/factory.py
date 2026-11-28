@@ -55,6 +55,8 @@ def create_lidar_source(config: Dict[str, Any], replay_file: Optional[str] = Non
             auto_detect=bool(lidar_cfg.get("auto_detect_ports", True)),
             range_min_m=float(lidar_cfg.get("range_min_m", 0.05)),
             range_max_m=float(lidar_cfg.get("range_max_m", 50.0)),
+            inverted=bool(lidar_cfg.get("inverted", True)),
+            angle_offset_deg=float(lidar_cfg.get("angle_offset_deg", 0.0)),
         )
 
     # mode == 'auto'
@@ -80,5 +82,7 @@ def create_lidar_source(config: Dict[str, Any], replay_file: Optional[str] = Non
         auto_detect=bool(lidar_cfg.get("auto_detect_ports", True)),
         range_min_m=float(lidar_cfg.get("range_min_m", 0.05)),
         range_max_m=float(lidar_cfg.get("range_max_m", 50.0)),
+        inverted=bool(lidar_cfg.get("inverted", True)),
+        angle_offset_deg=float(lidar_cfg.get("angle_offset_deg", 0.0)),
     )
 

@@ -1,6 +1,7 @@
 """Real-time Web UI for 2D Lidar SLAM visualization using FastAPI, WebSockets, and HTML5 Canvas."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import logging
 import os
@@ -19,13 +20,19 @@ logger = logging.getLogger(__name__)
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
 
-def create_web_app(slam_system: LidarSlamSystem) -> FastAPI:
-    """Create and configure FastAPI application for SLAM streaming."""
-    app = FastAPI(title="Persistent 2D Lidar SLAM - YDLIDAR TG50")
+def create_web_app(slam_system: LidarSlamSystem, source: Optional[Any] = None) -> FastAPI:
+    """Create and configure FastAPI application for SLAM streaming with thread-safe WebSocket broadcast."""
+    connected_clients: List[WebSocket] = []
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.main_loop = asyncio.get_running_loop()
+        logger.info("FastAPI SLAM visualizer initialized.")
+        yield
+
+    app = FastAPI(title="Persistent 2D Lidar SLAM - YDLIDAR TG50", lifespan=lifespan)
     os.makedirs(STATIC_DIR, exist_ok=True)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-
-    connected_clients: List[WebSocket] = []
 
     @app.get("/", response_class=HTMLResponse)
     async def get_index():
@@ -37,9 +44,19 @@ def create_web_app(slam_system: LidarSlamSystem) -> FastAPI:
         await websocket.accept()
         connected_clients.append(websocket)
         logger.info("Web UI client connected.")
+
+        # Send initial configuration to client on connect
+        try:
+            await websocket.send_json({
+                "event": "config",
+                "inverted": getattr(source, "inverted", True),
+                "angle_offset_deg": getattr(source, "angle_offset_deg", 0.0),
+            })
+        except Exception:
+            pass
+
         try:
             while True:
-                # Listen for commands from UI
                 msg_text = await websocket.receive_text()
                 cmd = json.loads(msg_text)
                 action = cmd.get("action")
@@ -62,15 +79,41 @@ def create_web_app(slam_system: LidarSlamSystem) -> FastAPI:
                     saved_path = slam_system.save_map(map_name)
                     await websocket.send_json({"event": "exported", "name": map_name, "path": saved_path})
 
+                elif action == "set_lidar_config":
+                    if source is not None:
+                        if "inverted" in cmd and hasattr(source, "inverted"):
+                            source.inverted = bool(cmd["inverted"])
+                        if "angle_offset_deg" in cmd and hasattr(source, "angle_offset_deg"):
+                            source.angle_offset_deg = float(cmd["angle_offset_deg"])
+                    await websocket.send_json({
+                        "event": "config_updated",
+                        "inverted": getattr(source, "inverted", True),
+                        "angle_offset_deg": getattr(source, "angle_offset_deg", 0.0),
+                    })
+
+                elif action == "reset_slam":
+                    from slam.pose_graph import PoseGraph
+                    slam_system.submaps.clear()
+                    slam_system.keyframe_count = 0
+                    slam_system.node_count = 0
+                    slam_system.keyframes_data.clear()
+                    slam_system.current_pose = np.zeros(3, dtype=np.float64)
+                    slam_system.last_keyframe_pose = np.zeros(3, dtype=np.float64)
+                    slam_system.velocity = np.zeros(3, dtype=np.float64)
+                    slam_system.current_session_id = "session_0"
+                    slam_system.pose_graph = PoseGraph()
+                    slam_system._init_first_submap()
+                    await websocket.send_json({"event": "reset_complete"})
+
         except WebSocketDisconnect:
             if websocket in connected_clients:
                 connected_clients.remove(websocket)
             logger.info("Web UI client disconnected.")
-        except Exception as e:
+        except Exception:
             if websocket in connected_clients:
                 connected_clients.remove(websocket)
 
-    async def broadcast_telemetry(payload: Dict[str, Any]):
+    async def _async_broadcast_payload(payload: Dict[str, Any]):
         for client in list(connected_clients):
             try:
                 await client.send_json(payload)
@@ -78,6 +121,24 @@ def create_web_app(slam_system: LidarSlamSystem) -> FastAPI:
                 if client in connected_clients:
                     connected_clients.remove(client)
 
+    def broadcast_telemetry(payload: Dict[str, Any]):
+        """Thread-safe telemetry broadcast for calls from background threads or main thread."""
+        main_loop = getattr(app.state, "main_loop", None)
+        if main_loop is not None and main_loop.is_running():
+            try:
+                # Check if current thread is the main loop thread
+                current_loop = None
+                try:
+                    current_loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    pass
+
+                if current_loop is main_loop:
+                    asyncio.create_task(_async_broadcast_payload(payload))
+                else:
+                    asyncio.run_coroutine_threadsafe(_async_broadcast_payload(payload), main_loop)
+            except Exception as e:
+                logger.debug(f"Broadcast dispatch error: {e}")
+
     app.state.broadcast_telemetry = broadcast_telemetry
     return app
-

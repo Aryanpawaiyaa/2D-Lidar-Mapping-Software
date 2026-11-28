@@ -244,15 +244,46 @@ class OccupancyGrid:
         gx[valid] = (
             w00 * self._grad_x[r0, c0] +
             w10 * self._grad_x[r0, c1] +
-            w01 * self._grad_x[r0, c0] +
+            w01 * self._grad_x[r1, c0] +
             w11 * self._grad_x[r1, c1]
         )
         gy[valid] = (
             w00 * self._grad_y[r0, c0] +
             w10 * self._grad_y[r0, c1] +
-            w01 * self._grad_y[r0, c0] +
+            w01 * self._grad_y[r1, c0] +
             w11 * self._grad_y[r1, c1]
         )
 
         return dists, gx, gy, valid
+
+    def to_rgba_png_base64(self, is_unlinked: bool = False) -> str:
+        """Convert occupancy grid to an RGBA PNG encoded as a base64 string for fast web rendering."""
+        import base64
+        import io
+        from PIL import Image
+
+        prob = self.get_probability_map()
+        rows, cols = prob.shape
+        rgba = np.zeros((rows, cols, 4), dtype=np.uint8)
+
+        # Free space: crisp clean white/light floor (#ffffff with 240 opacity)
+        free_mask = (self.grid < -0.1) & (prob <= self.free_thresh)
+        rgba[free_mask] = [255, 255, 255, 240]
+
+        # Occupied walls/obstacles:
+        # Default: Crisp dark slate (#1e293b)
+        # Unlinked / Room B: Indigo (#4f46e5)
+        occ_mask = (self.grid > 0.1) & (prob >= self.occupied_thresh)
+        if is_unlinked:
+            rgba[occ_mask] = [79, 70, 229, 255]
+        else:
+            rgba[occ_mask] = [30, 41, 59, 255]
+
+        # Flip vertically so row 0 is top
+        rgba = np.flipud(rgba)
+        img = Image.fromarray(rgba, "RGBA")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", compress_level=1)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
 

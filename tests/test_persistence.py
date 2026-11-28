@@ -47,10 +47,10 @@ def test_ros_map_exporter():
         assert meta["occupied_thresh"] == 0.65
         assert meta["free_thresh"] == 0.25
 
-        img = Image.open(png_path)
-        assert img.size == (grid.cols, grid.rows)
-        # Verify 8-bit grayscale mode
-        assert img.mode == "L"
+        with Image.open(png_path) as img:
+            assert img.size == (grid.cols, grid.rows)
+            # Verify 8-bit grayscale mode
+            assert img.mode == "L"
 
 
 def test_session_save_load_roundtrip():

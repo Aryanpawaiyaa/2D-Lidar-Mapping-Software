@@ -78,6 +78,8 @@ class LidarSlamSystem:
         self.keyframe_count = 0
         self.node_count = 0
         self.keyframes_data: Dict[int, np.ndarray] = {}
+        self.velocity = np.zeros(3, dtype=np.float64)  # [vx, vy, omega]
+        self.last_scan_time: Optional[float] = None
         self._initial_startup_scans: List[np.ndarray] = []
         self._is_relocalized = False
 
@@ -114,6 +116,11 @@ class LidarSlamSystem:
                 "status": self.session_manager.status.value,
                 "confidence": 0.0,
                 "is_degenerate": False,
+                "mean_residual": 0.0,
+                "num_submaps": len(self.submaps),
+                "num_keyframes": self.keyframe_count,
+                "active_submap_id": self.active_submap.submap_id if self.active_submap else 0,
+                "pts_world": np.zeros((0, 2), dtype=np.float32),
             }
 
         pts_sensor = prep_scan.points_sensor
@@ -150,24 +157,70 @@ class LidarSlamSystem:
                 "status": self.session_manager.status.value,
                 "confidence": 0.0,
                 "is_degenerate": False,
+                "mean_residual": 0.0,
+                "num_submaps": len(self.submaps),
+                "num_keyframes": self.keyframe_count,
+                "active_submap_id": self.active_submap.submap_id if self.active_submap else 0,
+                "pts_world": np.zeros((0, 2), dtype=np.float32),
             }
+
+        # Motion prediction prior (damped constant velocity model)
+        dt = (raw_scan.timestamp - self.last_scan_time) if (self.last_scan_time is not None and raw_scan.timestamp > self.last_scan_time) else 0.14
+        dt = float(np.clip(dt, 0.05, 0.5))
+        self.last_scan_time = raw_scan.timestamp
+
+        pred_pose = self.current_pose.copy()
+        pred_pose[0] += self.velocity[0] * dt * 0.7
+        pred_pose[1] += self.velocity[1] * dt * 0.7
+        pred_dth = (self.velocity[2] * dt * 0.7 + math.pi) % (2 * math.pi) - math.pi
+        pred_pose[2] = (pred_pose[2] + pred_dth + math.pi) % (2 * math.pi) - math.pi
 
         # Pose Tracking via Scan-to-Submap Matching
         assert self.active_submap is not None
+
+        # Choose best submap for scan matching:
+        # If the active submap is newly created and has few points (< 300), match against
+        # the most recent populated submap that has established geometry!
+        matching_submap = self.active_submap
+        if matching_submap.num_points_mapped < 300 and len(self.submaps) > 1:
+            for prev_sm in reversed(self.submaps[:-1]):
+                if prev_sm.num_points_mapped >= 300:
+                    matching_submap = prev_sm
+                    break
+
+        use_coarse = prep_scan.is_degenerate or (self.session_manager.status == MappingStatus.KIDNAPPED_RECOVERY)
         match_result = self.scan_matcher.match(
-            grid=self.active_submap.grid,
+            grid=matching_submap.grid,
             points_sensor=pts_sensor,
-            initial_pose=self.current_pose,
-            use_coarse_search=prep_scan.is_degenerate or (self.session_manager.status == MappingStatus.KIDNAPPED_RECOVERY),
+            initial_pose=pred_pose,
+            use_coarse_search=use_coarse,
         )
 
+        # Fast rotation / motion fallback: If confidence drops or residual is high, try coarse search
+        if not use_coarse and (match_result.confidence_score < 0.50 or match_result.mean_residual_m > 0.12):
+            fallback_result = self.scan_matcher.match(
+                grid=matching_submap.grid,
+                points_sensor=pts_sensor,
+                initial_pose=self.current_pose,
+                use_coarse_search=True,
+            )
+            if fallback_result.confidence_score > match_result.confidence_score:
+                match_result = fallback_result
+
         # Handle tracking health
-        if match_result.confidence_score < 0.25 and self.active_submap.num_points_mapped > 500:
+        if match_result.confidence_score < 0.25 and matching_submap.num_points_mapped > 500:
             logger.warning(f"Tracking lost! Low confidence: {match_result.confidence_score:.2f}")
             self.session_manager.status = MappingStatus.KIDNAPPED_RECOVERY
         else:
             if self.session_manager.status == MappingStatus.KIDNAPPED_RECOVERY:
                 self.session_manager.status = MappingStatus.TRACKING_EXISTING
+
+            # Update velocity estimate with exponential moving average
+            dx = match_result.pose[0] - self.current_pose[0]
+            dy = match_result.pose[1] - self.current_pose[1]
+            dth = (match_result.pose[2] - self.current_pose[2] + math.pi) % (2 * math.pi) - math.pi
+            meas_v = np.array([dx / dt, dy / dt, dth / dt], dtype=np.float64)
+            self.velocity = 0.5 * self.velocity + 0.5 * meas_v
 
             # Update current estimated pose
             self.current_pose = match_result.pose.copy()
@@ -185,6 +238,11 @@ class LidarSlamSystem:
                 # Update global grid
                 self.global_grid = self.map_manager.render_composite_global_grid(self.submaps, self.pose_graph)
 
+        # Check if robot position has exited active submap bounds; if so, spawn new submap
+        c_sensor, r_sensor = self.active_submap.grid.world_to_grid(self.current_pose[0], self.current_pose[1])
+        if not self.active_submap.grid.is_in_bounds(c_sensor, r_sensor):
+            self._spawn_next_submap()
+
         # Keyframe decision
         dx = self.current_pose[0] - self.last_keyframe_pose[0]
         dy = self.current_pose[1] - self.last_keyframe_pose[1]
@@ -195,9 +253,10 @@ class LidarSlamSystem:
             (dist_moved >= self.min_translation_kf)
             or (rot_moved >= self.min_rotation_kf)
             or (self.keyframe_count == 0)
+            or (len(self.active_submap.keyframe_ids) == 0)
         )
 
-        if is_keyframe and (not match_result.is_degenerate or self.keyframe_count == 0):
+        if is_keyframe and (not match_result.is_degenerate or self.keyframe_count == 0 or len(self.active_submap.keyframe_ids) == 0):
             self._add_keyframe(pts_sensor, raw_scan.timestamp)
 
         # Transform scan points to world for visualization
@@ -267,7 +326,7 @@ class LidarSlamSystem:
             self.current_pose[0] - self.active_submap.origin_pose[0],
             self.current_pose[1] - self.active_submap.origin_pose[1],
         )
-        if len(self.active_submap.keyframe_ids) >= self.submap_max_keyframes or submap_dist >= (self.submap_max_extent * 0.7):
+        if len(self.active_submap.keyframe_ids) >= self.submap_max_keyframes or submap_dist >= (self.submap_max_extent * 0.40):
             self._spawn_next_submap()
 
     def _spawn_next_submap(self) -> None:
@@ -275,6 +334,7 @@ class LidarSlamSystem:
         assert self.active_submap is not None
         self.active_submap.finish()
 
+        prev_sm = self.active_submap
         new_submap_id = len(self.submaps)
         self.active_submap = Submap(
             submap_id=new_submap_id,
@@ -284,6 +344,15 @@ class LidarSlamSystem:
             extent_m=self.submap_max_extent,
         )
         self.submaps.append(self.active_submap)
+
+        # Seed new submap with recent keyframes from previous submap for smooth geometric continuity
+        if prev_sm and len(prev_sm.keyframe_ids) > 0:
+            for kf_id in prev_sm.keyframe_ids[-2:]:
+                if kf_id in self.keyframes_data and kf_id in self.pose_graph.nodes:
+                    pts = self.keyframes_data[kf_id]
+                    pose = self.pose_graph.nodes[kf_id].pose
+                    self.active_submap.add_keyframe(kf_id, pose, pts)
+
         logger.info(f"Spawned new Submap {new_submap_id} at pose {self.current_pose}.")
 
     def _start_new_unlinked_session(self, new_session_id: str) -> None:

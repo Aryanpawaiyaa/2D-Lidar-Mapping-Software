@@ -15,6 +15,7 @@ Protocol verified against official YDLIDAR TG Series Development Manual:
 
 import glob
 import logging
+import os
 import struct
 import sys
 import time
@@ -50,16 +51,28 @@ class TG50SerialDriver(LidarSource):
         range_min_m: float = 0.05,
         range_max_m: float = 50.0,
         reconnect_timeout_sec: float = 2.0,
+        inverted: bool = True,
+        angle_offset_deg: float = 0.0,
     ):
+        if port:
+            port = os.path.normpath(str(port).strip())
+            if sys.platform.startswith("linux"):
+                if port.startswith("dev/"):
+                    port = "/" + port
+                elif not port.startswith("/") and not port.startswith("COM"):
+                    port = "/dev/" + port
         self.port = port
         self.baudrate = baudrate
         self.auto_detect = auto_detect
         self.range_min_m = range_min_m
         self.range_max_m = range_max_m
         self.reconnect_timeout_sec = reconnect_timeout_sec
+        self.inverted = inverted
+        self.angle_offset_deg = angle_offset_deg
 
         self._ser: Optional[serial.Serial] = None
         self._is_running = False
+        self._has_logged_waiting = False
         self._points_accum_angles: List[float] = []
         self._points_accum_ranges: List[float] = []
         self._points_accum_intensities: List[float] = []
@@ -93,9 +106,22 @@ class TG50SerialDriver(LidarSource):
                 detected.remove(self.port)
             target_ports = [self.port] + detected
 
-        for p in target_ports:
+        existing_ports = [p for p in target_ports if os.path.exists(p)]
+        if not existing_ports:
+            if not self._has_logged_waiting:
+                logger.info(
+                    "No hardware LiDAR detected on %s. Waiting for sensor connection... "
+                    "(Tip: Run 'python cli.py simulate' or 'python cli.py run --sim' to test in simulation mode)",
+                    target_ports,
+                )
+                self._has_logged_waiting = True
+            else:
+                logger.debug("Waiting for LiDAR port to appear... (target: %s)", target_ports)
+            return False
+
+        for p in existing_ports:
             try:
-                logger.info(f"Attempting to open TG50 serial port {p} at {self.baudrate} baud...")
+                logger.debug("Attempting to open TG50 serial port %s at %d baud...", p, self.baudrate)
                 try:
                     self._ser = serial.Serial(
                         port=p,
@@ -109,7 +135,7 @@ class TG50SerialDriver(LidarSource):
                     # On Linux, standard termios raises EINVAL for non-standard 512000 baud
                     if sys.platform.startswith("linux"):
                         import array, fcntl
-                        logger.debug(f"Direct baudrate failed ({ex_direct}), applying termios2 BOTHER custom baudrate...")
+                        logger.debug("Direct baudrate failed (%s), applying termios2 BOTHER custom baudrate...", ex_direct)
                         self._ser = serial.Serial(
                             port=p,
                             baudrate=115200,
@@ -130,7 +156,8 @@ class TG50SerialDriver(LidarSource):
                         raise ex_direct
 
                 self.port = p
-                logger.info(f"Successfully opened port: {self.port} at {self.baudrate} baud")
+                logger.info("Successfully connected to TG50 on %s at %d baud", self.port, self.baudrate)
+                self._has_logged_waiting = False
 
                 # Motor control via DTR/RTS (DTR=True enables TG50 motor)
                 self._ser.dtr = True
@@ -150,11 +177,11 @@ class TG50SerialDriver(LidarSource):
                 if len(resp) >= 2 and resp[0] == 0xA5 and resp[1] == 0x5A:
                     logger.info("TG50 scan command acknowledged by device.")
                 else:
-                    logger.warning(f"Device response: {resp.hex() if resp else 'empty'}, continuing...")
+                    logger.debug("Device response: %s, continuing...", resp.hex() if resp else 'empty')
 
                 return True
             except Exception as e:
-                logger.debug(f"Failed opening port {p}: {e}")
+                logger.debug("Failed opening port %s: %s", p, e)
                 if self._ser is not None:
                     try:
                         self._ser.close()
@@ -162,7 +189,9 @@ class TG50SerialDriver(LidarSource):
                         pass
                     self._ser = None
 
-        logger.error(f"Could not connect to TG50 on any port: {target_ports}")
+        if not self._has_logged_waiting:
+            logger.info("Could not establish connection on ports %s. Waiting for device...", existing_ports)
+            self._has_logged_waiting = True
         return False
 
     def get_scan(self, timeout: float = 1.0) -> Optional[Scan]:
@@ -272,7 +301,13 @@ class TG50SerialDriver(LidarSource):
             dist_mm = sample_bytes[offset + 1] | (sample_bytes[offset + 2] << 8)
             dist_m = dist_mm / 1000.0
 
-            angle_deg = (start_angle_deg + step_deg * i) % 360.0
+            raw_angle_deg = (start_angle_deg + step_deg * i + self.angle_offset_deg) % 360.0
+            # Hardware measures clockwise; invert to standard ROS REP-103 counter-clockwise
+            if self.inverted:
+                angle_deg = (360.0 - raw_angle_deg) % 360.0
+            else:
+                angle_deg = raw_angle_deg
+
             # Convert to radians in [-pi, pi) CCW convention
             angle_rad = np.radians(angle_deg)
             # Wrap to [-pi, pi)
@@ -310,6 +345,7 @@ class TG50SerialDriver(LidarSource):
     def stop(self) -> None:
         """Stop scanning and shut down serial port."""
         self._is_running = False
+        was_connected = self._ser is not None
         if self._ser is not None:
             try:
                 self._ser.write(self.CMD_STOP)
@@ -320,12 +356,15 @@ class TG50SerialDriver(LidarSource):
             except Exception:
                 pass
             self._ser = None
-        logger.info("TG50SerialDriver stopped cleanly.")
+        if was_connected:
+            logger.info("TG50SerialDriver stopped cleanly.")
+        else:
+            logger.debug("TG50SerialDriver stopped.")
 
     def is_connected(self) -> bool:
         return self._ser is not None and self._ser.is_open
 
     def describe(self) -> str:
-        status = "connected" if self.is_connected() else "disconnected"
+        status = "connected" if self.is_connected() else "waiting_for_device"
         return f"TG50SerialDriver(port='{self.port}', baud={self.baudrate}, status={status})"
 
